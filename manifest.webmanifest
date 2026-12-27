@@ -1,0 +1,1 @@
+{"name": "CinemaCare 623 Browser Test", "short_name": "CC623 Test", "start_url": "./", "scope": "./", "display": "standalone", "background_color": "#080d1b", "theme_color": "#080d1b", "icons": [{"src": "icon.png", "sizes": "1254x1254", "type": "image/png", "purpose": "any"}]}

@@ -1,2 +1,2 @@
-# cinemacare-623-browser-test
-Isolated v0.17 CinemaCare 623 browser test. Fictional data and simulated payments only.
+# CinemaCare 623 v0.17 browser test
+Isolated fictional demo. No real personal or payment data. This repository is independent of the live beta.
