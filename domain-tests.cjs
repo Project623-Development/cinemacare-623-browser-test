@@ -1,0 +1,35 @@
+const vm=require('node:vm'),fs=require('node:fs'),assert=require('node:assert/strict');
+const html=fs.readFileSync('index.html','utf8');
+let source=html.split('<script>')[1].split('</script>')[0];source=source.slice(0,source.lastIndexOf("render();if('serviceWorker'"));
+const storage=new Map();const elements=new Map();const ctx=vm.createContext({console,Date,Math,localStorage:{getItem:k=>storage.get(k),setItem:(k,v)=>storage.set(k,v)},document:{getElementById:k=>elements.get(k)},alert:()=>{},window:{},navigator:{}});
+vm.runInContext(source+'\nrender=()=>{};change=(p)=>{page=p};',ctx);
+const run=s=>vm.runInContext(s,ctx);
+let n=0;function test(name,fn){fn();n++;console.log('PASS '+name)}
+function eq(expr,value){assert.equal(run(expr),value)}
+function fail(expr,match){assert.throws(()=>run(expr),match)}
+test('register and three locations',()=>{run("registerTheater('Demo Cinema','Main');createLocation('North');createLocation('West');role='theater'");eq('data.locations.length',3)});
+test('adult consent and authorization required',()=>{fail("makeBooking({name:'Adult',seats:['A1'],method:'Cash (simulated)',agreement:true,authorization:false})",/authorization/);});
+test('member and youth cash bookings',()=>{run("makeBooking({name:'Demo Member',seats:['A1','A2'],method:'Card (simulated)',agreement:true,authorization:true,guestType:'member',memberRef:'DEMO-A'});makeBooking({name:'Demo Youth',seats:['B1'],method:'Cash (simulated)',agreement:true,authorization:false,guestType:'youth',memberRef:'DEMO-Y'});");eq('data.bookings.length',2);eq("bookingFor('B1').authorization",false)});
+test('duplicate seat and youth group rejected',()=>{fail("makeBooking({name:'X',seats:['A1'],method:'Card (simulated)',agreement:true,authorization:true})",/unavailable/);fail("makeBooking({name:'Y',seats:['B2','B3'],method:'Cash (simulated)',agreement:true,guestType:'youth',memberRef:'DEMO-Y2'})",/one assigned seat/);});
+run("role='employee';employeeSession={name:'Demo Employee',employeeId:'TEST',preview:true};signatureFor=(seat,level)=>({name:'Demo Employee',method:'typed',typed:'Demo Employee',confirmed:true,context:evidenceContext(seat),level});");
+test('missing employee signature blocked',()=>fail("inspect({seat:'A1',level:'clean'})",/full name/));
+test('batch clean signed inspections and notices',()=>{run("inspectBatch({seats:['A1','B1'],level:'clean',signature:{...signatureFor('A1','clean'),context:batchContext(['A1','B1'])}})");eq("data.inspections.A1",'clean');eq("data.inspectionSignoffs.B1.length",1);eq("Object.values(data.careNotices).filter(n=>n.status==='ready').length",2);eq("data.closed",true)});
+test('no duplicate notice on repeat signed inspection',()=>{run("inspect({seat:'A1',level:'clean',signature:signatureFor('A1','clean')})");eq("Object.keys(data.careNotices).length",2)});
+test('photo requirement',()=>fail("inspect({seat:'A2',level:'severe',notes:'Mock cleaning',amount:20,verified:true,signature:signatureFor('A2','severe')})",/photo/));
+run("proof=(seat,level)=>{const attachedAt=new Date().toISOString();return {seat,level,notes:'Fictional cleaning',evidence:'data:image/png;base64,AA==',attachedAt,context:evidenceContext(seat),stampInfo:photoStampInfo('library',attachedAt,seat),signature:signatureFor(seat,level)}}");
+test('photo metadata cannot cross seats',()=>fail("inspect({...proof('A2','severe'),context:evidenceContext('B1')})",/photo/));
+test('verified responsibility and cap',()=>{fail("inspect({...proof('A2','severe'),amount:20,verified:false})",/authorization/);fail("inspect({...proof('A2','severe'),amount:26,verified:true})",/demo limit/);});
+test('charges require consent, photo and signed evidence',()=>{run("inspect({...proof('A2','severe'),amount:20,verified:true})");eq('data.cases.length',1);eq("data.inspectionEvidence.A2.photoStamp.brand",'CC 623');eq("data.inspectionEvidence.A2.photoStamp.seat",'A2')});
+test('youth charge prohibited',()=>fail("inspect({...proof('B1','excessive'),amount:15,verified:true})",/charge-eligible/));
+test('youth incident evidence cancels clean notice',()=>{run("inspect({...proof('B1','excessive'),amount:0})");eq("data.careNotices[evidenceContext('B1')].status",'cancelled');eq('data.cases.length',1)});
+test('employee cannot approve',()=>fail("action(data.cases[0].id,'notice')",/Manager/));
+test('manager confirmed youth evidence',()=>{run("role='theater'");elements.set('youth-note-B1',{value:'Verified evidence in fictional demo'});run("youthReview('B1',true)");eq("data.youthReviews[evidenceContext('B1')].confirmed",true)});
+test('manager review, dispute and waiver',()=>{run("action(data.cases[0].id,'notice')");fail("action(data.cases[0].id,'disputed')",/reason/);run("action(data.cases[0].id,'disputed','Demo dispute')");fail("action(data.cases[0].id,'paid')",/transition/);run("action(data.cases[0].id,'rejected','Demo waiver')");eq('data.cases[0].state','rejected')});
+test('location, date and showtime isolate records',()=>{run("switchScreening(4,'2:00 PM')");eq('data.bookings.length',0);run("switchScreening(4,'7:30 PM')");eq('data.bookings.length',2);run("switchScreening(4,'7:30 PM','2027-01-02')");eq('data.bookings.length',0);run("switchLocation(data.locations[1].id)");eq('data.bookings.length',0)});
+test('billing simulation only',()=>{run("savePaymentProfile({name:'Demo',contact:'Demo',email:'demo@example.invalid',address:'Sample',city:'Sample',region:'IL',postal:'00000',country:'US'});previewPayment('method');previewPayment('payoutPreview')");eq('data.theater.demoBilling.method',true);eq('data.theater.demoBilling.payoutPreview',true)});
+test('employee invitation one-time and revoke',()=>{run("inviteEmployee();acceptInvite(data.invites[0].code,'Sample Worker')");fail("acceptInvite(data.invites[0].code,'Again')",/unused/);run("revokeEmployee(data.invites[0].code)");eq('data.employees[0].active',false)});
+test('render functions build relevant UI without errors',()=>{for(const f of ['landing()','overview()','checkout()','guestCare()','paymentSetup()','team()','locationsPanel()','audit()','customer()','administration()'])assert.equal(typeof run(f),'string');assert(run("guestCare().includes('DEMO-Y')"))});
+test('state persisted and reset initializes notices',()=>{eq("JSON.parse(localStorage.getItem(key)).theater.demoBilling.method",true);eq("Object.keys(initial().careNotices).length",0)});
+test('polished dashboard metrics agree with seat records',()=>{run("switchLocation(data.locations[0].id);switchScreening(4,'7:30 PM',today())");eq('screeningMetrics().sold',3);eq('screeningMetrics().inspected',3);eq('screeningMetrics().soldInspected',3);eq('screeningMetrics().clean',1);eq('screeningMetrics().messy',1);eq('screeningMetrics().severe',1);assert(run("overview().includes('Occupancy')"));assert(run("inspection().includes('All seats inspected')"));});
+test('empty screening has valid progress and no fake counts',()=>{run("switchScreening(4,'11:30 AM')");eq('screeningMetrics().sold',0);eq('screeningMetrics().inspected',0);assert(run("inspectionSummary().includes('value=\"0\" max=\"40\"')"));});
+console.log(n+' logic/regression checks passed.');
