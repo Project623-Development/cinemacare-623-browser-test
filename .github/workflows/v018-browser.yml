@@ -1,0 +1,38 @@
+name: CinemaCare v0.18 browser regression
+on:
+  push:
+    branches: ['feature/v018-transactional-saves']
+    paths: ['.github/workflows/v018-browser.yml', 'index.html', 'browser-tests.cjs']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        engine: [chromium, webkit]
+    env:
+      ENGINE: ${{ matrix.engine }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install Playwright
+        run: npm install --no-save --ignore-scripts playwright@1.58.2
+      - name: Install browser
+        run: npx playwright install --with-deps "$ENGINE"
+      - name: Run domain and stress tests
+        run: node domain-tests.cjs && node phase3-tests.cjs
+      - name: Run real browser regression at mobile and desktop sizes
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path('browser-tests.cjs')
+          s=p.read_text().replace("const {chromium}=require('playwright')", "const chromium=require('playwright')[process.env.ENGINE]").replace("executablePath:'/usr/bin/chromium',", '').replace("args:['--no-sandbox']", "args:process.env.ENGINE==='chromium'?['--no-sandbox']:[]").replace('browser.newContext({viewport})', 'browser.newContext({viewport,isMobile:viewport.width===390,hasTouch:viewport.width===390})').replace("'PASS Chromium '", "'PASS '+process.env.ENGINE+' '")
+          p.write_text(s)
+          PY
+          node browser-tests.cjs
